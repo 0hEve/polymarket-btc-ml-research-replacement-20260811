@@ -1,0 +1,23 @@
+{
+  "dataset": "polymarket-btc-dataset-v1",
+  "source_path": "logs/",
+  "archive_format": "tar+zstd",
+  "file_count": 28427,
+  "payload_bytes": 12757453537,
+  "tar_stream_bytes": 12779253760,
+  "compressed_bytes": 701428833,
+  "parts": [
+    {
+      "name": "polymarket-btc-dataset-v1.tar.zst.part-00",
+      "bytes": 701428833,
+      "sha256": "04154e819c98b30a52acff115ecb9df4719e91ffb2de227462b466451d2e198d"
+    }
+  ],
+  "security_scan": {
+    "gitleaks_findings": 0,
+    "email_hits": 0,
+    "local_path_hits": 0,
+    "credential_term_hits": 0,
+    "webhook_hits": 0
+  }
+}

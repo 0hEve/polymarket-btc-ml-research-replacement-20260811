@@ -1,0 +1,36 @@
+{
+  "_description": "v17: Best raw return on test set (+156%). More trades via wider zone and lower edge. No regime filter.",
+  "_results": {
+    "return_pct": 156.55,
+    "sharpe": 2.044,
+    "profit_factor": 1.65,
+    "hit_rate_pct": 72.22,
+    "n_trades": 54,
+    "n_markets": 273,
+    "max_drawdown_pct": -26.13,
+    "trades_per_market": 0.198,
+    "robustness_pf_mean": 1.02,
+    "robustness_pf_pct_above_1.5": 24,
+    "robustness_notes": "FAILS in YES-dominated (-53%). Works in NO-dominated."
+  },
+  "backtest": {
+    "starting_balance": 1000.0,
+    "max_position_fraction": 0.07,
+    "kelly_fraction": 0.20,
+    "max_trades_per_market": 2,
+    "edge_threshold": 0.09,
+    "max_divergence_threshold": 0.15,
+    "symmetric_zone_min": 0.35,
+    "symmetric_zone_max": 0.65,
+    "entropy_threshold": 0.650,
+    "consecutive_signals_required": 1,
+    "use_regime_filter": false,
+    "adaptive_kelly": true,
+    "use_drawdown_guard": true,
+    "dd_reduce_threshold": 0.15,
+    "dd_hard_threshold": 0.25,
+    "use_ensemble": true,
+    "order_type": "taker",
+    "only_test_markets": true
+  }
+}

@@ -1,0 +1,56 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local identities and runtime data
+dashboard/backend/admins.json
+dashboard/users.db
+dashboard/state/*.json
+dashboard/state/*.jsonl
+
+# Public dataset is distributed through GitHub Releases, not Git
+logs/
+dataset/
+*.tar
+*.tar.gz
+*.tar.zst
+*.part-*
+
+# Model and generated data artifacts
+*.parquet
+NN_Poly_bot/artifacts/
+NN_Poly_bot/checkpoints/
+
+# Python
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+venv/
+
+# JavaScript / frontend
+**/node_modules/
+dashboard/frontend/dist/
+*.tsbuildinfo
+
+# Editors and local agent configuration
+.DS_Store
+.idea/
+.vscode/
+.claude/
+.gemini/
+graphify-out/
+CLAUDE.local.md
+
+# Cloud credentials
+gha-creds-*.json

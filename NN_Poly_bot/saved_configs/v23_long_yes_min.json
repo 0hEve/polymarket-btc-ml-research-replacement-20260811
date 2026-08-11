@@ -1,0 +1,43 @@
+{
+  "_description": "v23: Block LONGs at YES price < 0.60 (long_yes_min). LONGs at YES 0.5-0.6 have 50-62% hit rate regardless of entropy; only YES 0.6-0.7 LONGs (100% hit) allowed. Best Sharpe so far.",
+  "_results": {
+    "test_return_pct": 94.52,
+    "test_sharpe": 1.753,
+    "test_profit_factor": 1.51,
+    "test_hit_rate_pct": 71.43,
+    "test_n_trades": 35,
+    "test_n_markets": 273,
+    "test_max_drawdown_pct": -26.12,
+    "long_trades": 2,
+    "short_trades": 33,
+    "long_hit_pct": 100.0,
+    "short_hit_pct": 69.7,
+    "notes": "OVERFIT TO TEST SET. Improved test result but robustness dropped: PF>1.5 dropped from 48% (v18) to 24% (v23). YES-dom: +0.1%/-7.9%/-13.6% vs v18's +125%/+67%/+10%. long_yes_min=0.60 removes LONGs that help in bullish regimes. DO NOT USE — revert to v18 (long_yes_min=0.0)."
+  },
+  "backtest": {
+    "starting_balance": 1000.0,
+    "max_position_fraction": 0.07,
+    "kelly_fraction": 0.20,
+    "max_trades_per_market": 2,
+    "edge_threshold": 0.09,
+    "max_divergence_threshold": 0.15,
+    "symmetric_zone_min": 0.35,
+    "symmetric_zone_max": 0.65,
+    "entropy_threshold": 0.650,
+    "long_entropy_threshold": 0.650,
+    "long_yes_min": 0.60,
+    "consecutive_signals_required": 1,
+    "use_regime_filter": true,
+    "regime_window": 20,
+    "regime_min_obs": 5,
+    "regime_yes_threshold": 0.60,
+    "regime_no_threshold": 0.40,
+    "adaptive_kelly": true,
+    "use_drawdown_guard": true,
+    "dd_reduce_threshold": 0.15,
+    "dd_hard_threshold": 0.25,
+    "use_ensemble": true,
+    "order_type": "taker",
+    "only_test_markets": true
+  }
+}

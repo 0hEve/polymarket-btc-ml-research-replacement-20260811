@@ -1,0 +1,381 @@
+﻿paths:
+  # All paths are auto-detected by env.py from NN_Poly_bot location.
+  # No hardcoded or user-editable path values needed — just configure
+  # non-path settings below (data, model, training, backtest, live, etc.)
+  #
+  # Structure:
+  #   <wherever>/
+  #     NN_Poly_bot/
+  #       config/  <- this file is here
+  #       artifacts/
+  #       ... (other modules)
+  #     logs/
+  #       btc_5m_logs/
+  #         full_ticks/
+  #         order_books/
+  #         Binance_5m_btcusd_ticks/
+  #         Binance_5m_btcusd_ob/
+  #       btc_15m_logs/
+  #       btc_1h_logs/
+  #     dashboard/
+  #       state/   <- bot runtime state files (gitignored)
+
+data:
+  timeframe: "5m"
+  max_files: null
+  resolution_last_tick_threshold: 0.90
+  use_resolution_target: true
+  completeness_min_last_t_ms: 270000   # ≥90% of 5-min window (270,000ms)
+  require_all_data: true               # require poly ticks + poly OB + BTC ticks
+  train_val_test_split:
+    train_frac: 0.70
+    val_frac: 0.15
+    test_frac: 0.15
+  chainlink_prices_file: "chainlink_prices.json"
+  require_chainlink_prices: false  # if true, skip markets without PTB
+
+features:
+  window_sizes: [10, 30, 60]
+  include_orderbook_levels: 5
+
+model:
+  type: "sequence"
+  contract_version: "vnext-seq-1"
+  hidden_dim: 96                       # batch 6: 64 → 96
+  num_layers: 1
+  dropout: 0.5
+
+training:
+  time_grid_seconds: 5             # 5-second bins → 60 steps per 5-min market
+  max_train_time_frac: 0.70     # phase4: 0.40 → 0.70 — train on first 70% of market steps
+  use_dual_output: false
+  use_transfer_learning: false
+  n_ensemble_seeds: 3              # legacy fallback — use ensemble_plan below instead
+  # Architectural diversity ensemble: 7 members (3 LSTM + 2 GRU + 1 TCN + 1 CNN-LSTM)
+  ensemble_plan:
+    - {arch: "lstm",     seed: 42}
+    - {arch: "lstm",     seed: 1042}
+    - {arch: "lstm",     seed: 2042}
+    - {arch: "gru",      seed: 42}
+    - {arch: "gru",      seed: 1042}
+    - {arch: "tcn",      seed: 42}
+    - {arch: "cnn_lstm", seed: 42}
+  seq_len: 36                      # phase4: 24 → 36 (36×5s = 3 min of context per LSTM window)
+  hidden_dim: 96                   # batch 6: 64 → 96
+  num_layers: 1
+  # NOTE: with num_layers=1, LSTM dropout=0 (only applies between layers).
+  # Regularization: input_drop + FC-dropout + weight_decay + label_smoothing.
+  dropout: 0.35                    # phase4: 0.60 → 0.35 (reduce over-regularization)
+  use_attention: true
+  batch_size: 512                  # batch 8: 256 → 512 (stabilize gradients with 3× more windows)
+  max_epochs: 500                  # batch 8: 300 → 500 (room to converge on larger dataset)
+  learning_rate: 0.0003            # batch 6: 0.0005 → 0.0003 (larger model needs lower LR)
+  weight_decay: 0.005              # phase4: 0.010 → 0.005 (reduce over-regularization)
+  # Recent-data upweighting (anti-overfitting: applied only to TRAIN split, not val/test)
+  # Last 25% of training markets get 3x sample weight so model adapts to recent regimes.
+  recent_data_upweight_frac: 0.25
+  recent_data_upweight_multiplier: 3.0
+  weight_noise_sigma: 0.0          # phase4: 0.002 → 0.0 (remove weight noise)
+  window_stride: 1
+  early_stopping_patience: 20     # batch 8: 12 → 20 (avoid premature stopping)
+  label_smoothing: 0.05            # phase4: 0.10 → 0.05 (reduce over-regularization)
+  balance_train_labels: true
+  target_type: "resolution"
+  use_composite_loss: true         # Focal BCE + return-weighted BCE (see train.py)
+  composite_focal_gamma: 2.0       # batch 8: 1.5 → 2.0 (focus harder on uncertain markets)
+  composite_return_weight_frac: 0.20  # phase4: 0.40 → 0.20 (reduce return weighting; Focal-BCE dominant)
+  cost_aware_loss_lambda: 0.0        # phase4: 0.15 → 0.0 (disable cost-aware term)
+  cost_aware_fee_threshold: 0.04     # |pred - 0.5| must exceed this to be "profitable"
+  payoff_aware_loss_lambda: 0.0      # phase4: 0.20 → 0.0 (disable payoff-asymmetry term)
+  min_val_hit_for_checkpoint: 0.52
+  true_val_min_trades: 20          # plan: 30 → 20 to widen candidate pool beyond 2 epochs
+  true_val_max_drawdown: 0.30      # batch 6: 0.20 → 0.30 (more permissive for selection)
+  true_val_warmup_epochs: 30       # skip expensive true_val backtest for first N epochs
+  selection_objective: "true_backtest"
+
+backtest:
+  starting_balance: 119.0
+  # Multi-trade position sizing: 9% total per market, 3 trades at ~3% each
+  max_position_fraction: 0.09       # raised from 0.06 — matches 3 trades × 3% target
+  per_trade_position_fraction: 0.03  # raised from 0.02 — fixes under-deployment (was 1.66% avg invest)
+  min_trade_position_fraction: 0.0   # batch 6: 0.04 → 0.0 — let Kelly determine size,
+                                     # min_shares/min_bet_dollars act as natural floor
+  kelly_fraction: 0.20               # raised from 0.12 — EV gate filters to higher-quality trades
+  max_trades_per_market: 3
+  # Edge: |price-pred| ∈ [0.02, 0.22]
+  edge_threshold: 0.04
+  long_edge_threshold: 0.04
+  short_edge_threshold: 0.04
+  enforce_symmetric_tuning: true
+  consensus_margin: 0.0
+  max_divergence_threshold: 0.22    # widened from 0.10 (was impossible: lower bound exceeded upper)
+  allow_long: true
+  allow_short: true
+  enforce_price_zone: true
+  # Symmetric price zone — 0.15-0.85
+  symmetric_zone_min: 0.15
+  symmetric_zone_max: 0.85
+  breakeven_margin: 0.0             # disabled — edge gate alone governs entry quality
+  order_type: "taker"
+  inference_batch_size: 2048
+  max_eval_tick_fraction: 0.80      # 0.70 -> 0.80 — allow trading up to 80% of market (48/60 steps)
+  only_test_markets: false
+  require_all_data: true
+  backtest_window_size: 500        # consecutive markets per run
+  rotate_backtest_windows: true    # advance window cursor after each run
+  min_bet_dollars: 1.0
+  min_shares: 5.0
+  share_rounding: 0.1
+  # Hedging
+  hedge_certainty_threshold: 0.85
+  hedge_moderate_threshold: 0.70
+  hedge_fractional_allowance: 1.5
+  # Kelly probability cap: prevent oversizing when model is overconfident.
+  # At p=0.85, price=0.80: Kelly fraction = 0.25 * 0.12 = 3.0% (reasonable).
+  # At p=0.99 (saturated temperature): Kelly fraction = 11.4% (hits cap every trade).
+  kelly_p_cap: 0.85
+  # Adaptive Kelly: use calibrated pred as effective_p
+  adaptive_kelly: true
+  # Drawdown guard
+  use_drawdown_guard: true
+  dd_reduce_threshold: 0.15       # phase1: 0.05 → 0.15 — 50% Kelly at 15% DD
+  dd_hard_threshold: 0.30         # phase1: 0.10 → 0.30 — 50% Kelly at 30% DD (was 25%)
+  # Conviction-scaled Kelly: scale kelly_fraction by |pred - 0.5|
+  use_conviction_scaling: true
+  conviction_min_scale: 0.5
+  conviction_max_scale: 1.2
+  # Ensemble inference — set true after: python -m NN_Poly_bot.training.train --ensemble
+  use_ensemble: true
+  # SNR abstention: HOLD when |mean_logit| / std_logit < threshold
+  # Requires ensemble members to agree directionally relative to their spread.
+  snr_abstention_threshold: 0.3
+  # Conviction floor: HOLD when |pred - 0.5| < threshold
+  conviction_floor: 0.05
+  # Meta-learner stacking: disabled — walk-forward shows it overfits OOS data
+  use_meta_learner: false
+  # Entropy filter: H(p) < 0.67 requires pred > 0.61 or pred < 0.39 (meaningful confidence gate).
+  entropy_threshold: 0.67
+  long_entropy_threshold: 0.67
+  # CONSENSUS FILTERS DISABLED:
+  # Previous long_yes_min=0.60 forced entries at YES >= 60c. At 58% model accuracy,
+  # breakeven entry = 58c — any entry above 58c has negative EV.
+  # Math: EV = 0.58*(1-0.60) - 0.42*0.60 = -$0.02/dollar at 60c entry.
+  # Old sample of 21-22 trades (not statistically significant) was biased by this filter.
+  # EV gate (breakeven_margin=0.02) and edge gate now provide the correct protection.
+  long_yes_min: 0.0
+  short_yes_max: 1.0
+  # Consecutive signal: require 2 aligned signals before entry
+  consecutive_signals_required: 1
+  # Regime filter: disabled — consensus-alignment filters are more precise
+  use_regime_filter: false
+  regime_window: 20
+  regime_min_obs: 5
+  regime_yes_threshold: 0.60
+  regime_no_threshold: 0.40
+  execution_model:
+    mode: "realistic"
+    latency_ms_mean: 120.0
+    latency_ms_std: 40.0
+    partial_fill_enabled: true
+    partial_fill_min_ratio: 0.65
+    slippage_bps_mean: 1.5
+    slippage_bps_std: 1.0
+    max_slippage_bps: 8.0
+    seed: 42
+  objective_gates:
+    min_profit_factor: 1.1
+    min_sharpe: 1.5
+    min_trades_per_market: 0.167
+    min_total_trades: 40
+    min_avg_market_investment_fraction: 0.03
+    max_avg_market_investment_fraction: 0.07
+  tuning_bounds:
+    max_eval_tick_fraction: [0.55, 0.80]
+    max_trades_per_market: [1, 4]
+    edge_threshold: [0.03, 0.08]          # current 0.04 is within range
+    max_divergence_threshold: [0.16, 0.28]
+    entropy_threshold: [0.58, 0.68]
+    consensus_margin: [0.00, 0.05]
+    max_position_fraction: [0.06, 0.12]   # current 0.09 is within range
+    kelly_fraction: [0.12, 0.24]
+    symmetric_zone_min: [0.15, 0.25]
+    symmetric_zone_max: [0.75, 0.85]
+
+dashboard:
+  enabled: true
+  state_write_interval_seconds: 1.0
+  history_retention_days: 7
+
+live:
+  poll_interval_seconds: 0.05
+  starting_balance: 288
+  max_position_fraction: 0.09       # match backtest (raised from 0.06)
+  per_trade_position_fraction: 0.03  # match backtest (raised from 0.02)
+  min_trade_position_fraction: 0.0   # batch 6: 0.04 → 0.0 (match backtest)
+  kelly_fraction: 0.20               # match backtest (raised from 0.12)
+  edge_threshold: 0.04               # match backtest
+  max_trades_per_market: 3
+  hedge_certainty_threshold: 0.85
+  trade_cooldown_seconds: 60.0
+  enforce_price_zone: true
+  order_type: "taker"
+  symmetric_zone_min: 0.15          # match backtest
+  symmetric_zone_max: 0.85          # match backtest
+  breakeven_margin: 0.0             # disabled — match backtest
+  kelly_p_cap: 0.85                 # match backtest — cap Kelly p to prevent oversizing
+  entropy_threshold: 0.67            # match backtest
+  consecutive_signals_required: 1
+  use_conviction_scaling: true
+  conviction_min_scale: 0.5
+  conviction_max_scale: 1.2
+  snr_abstention_threshold: 0.3    # match backtest — ensemble must agree
+  conviction_floor: 0.05            # match backtest
+  min_live_ticks_to_trade: 10
+  slippage_seconds: 0
+  polymarket_base_url: "https://clob.polymarket.com"
+  gamma_base_url: "https://gamma-api.polymarket.com"
+  market_refresh_seconds: 30
+  market_duration_seconds: 300
+  yes_no_sum_max_deviation: 0.10
+  market_discovery:
+    slug_contains: "btc-updown-5m"
+    active_only: true
+    limit: 10
+    lookahead_slots: 3
+  decision_log_path: "${paths.artifacts_root}/live_decisions.csv"
+  live_trader_log_path: "${paths.artifacts_root}/live_trader_decisions.csv"
+  maker_offset: 0.01      # maker mode: limit placed this far BELOW market price (earns spread)
+  taker_offset: 0.02      # typical CLOB spread 1-3 cents (was 0.05 — 10% cost at p=0.50)
+  drawdown_kill_fraction: 0           # use 3.25 × market_allowance formula (realized-only DD)
+  # ── Session management (DISABLED — backtester has none; DD guard is sufficient) ──
+  session_loss_limit_fraction: 0.0    # disabled: no session stop-loss (matches backtester)
+  session_profit_lock_fraction: 0.0   # disabled: no profit-lock Kelly reduction
+  profit_lock_kelly_scale: 1.0        # disabled: no profit-lock scaling
+  max_trades_per_hour: 0              # disabled: no rate limiting (matches backtester)
+  min_effective_edge: 0.0             # disabled: entry governed by edge_threshold alone (matches backtest)
+  profit_protect_threshold: 0.0       # disabled: no profit-protect kill mode
+  profit_protect_kill_fraction: 0.0   # disabled
+  trailing_hitrate_window: 0          # disabled: no trailing hit-rate cautious mode
+  trailing_hitrate_min: 0.0           # disabled
+  min_bet_dollars: 0.10               # low floor so Kelly bets at small balance pass compute_bet_size; exchange_min_shares force-size ensures viable orders
+  order_timeout_seconds: 45           # cancel unfilled orders after 45s (5m market = 300s)
+  balance_sync_interval_seconds: 30.0
+  polymarket_ws_url: "wss://ws-subscriptions-clob.polymarket.com/ws/market"
+  use_websocket: true
+  ws_max_ticks_per_poll: 1000
+  ob_max_age_seconds: 5.0
+  scrape_price_to_beat: true
+  ptb_scrape_timeout_seconds: 12.0
+  ptb_min_wait_seconds: 5.0
+  binance_max_batches_per_poll: 20
+  parity_mode:
+    enforce_shared_engine: true
+    enforce_feature_parity: true
+  # ── Strategy params (live overrides — backtest section is the fallback) ───
+  allow_long: true
+  allow_short: true
+  max_divergence_threshold: 0.22      # match backtest (widened from 0.10 — impossible edge window fix)
+  use_regime_filter: false            # consensus-alignment filters already active
+  regime_window: 20
+  regime_min_obs: 5
+  regime_yes_threshold: 0.60
+  regime_no_threshold: 0.40
+
+# ── Binance 5m Adaptor system ──────────────────────────────────────────────────
+# Train a 5-member TCN-Transformer ensemble on ~648k 5m windows sliced from
+# the same Binance 1h tick archive used by the hourly system.  Embeddings are
+# combined with the existing 5m Poly ensemble via an XGBoost Model B adaptor.
+# Entry points (run in order):
+#   python -m NN_Poly_bot.binance_5m.preprocess_5m   # CPU, ~2-4 h
+#   python -m NN_Poly_bot.binance_5m.train_model_a_5m # GPU, ~4-8 h
+#   python -m NN_Poly_bot.binance_5m.train_model_b_5m # GPU, ~30 min
+# After backtesting passes (PF/Sharpe not degraded), flip enabled: true.
+binance_5m:
+  enabled: true                           # enabled after Model A training
+  data:
+    source_dir: "E:/btc_binance_1h_ticks/json_data"   # HDD, read once at preprocess time
+    parquet_dir: "binance_5m"             # relative to artifacts_root (C:\ SSD)
+    time_grid_seconds: 1
+    n_steps: 300
+    n_windows_per_hour: 12
+  model_a:
+    hidden_dim: 192  # was 128; scaled up for ~648k window dataset
+    tcn_dilations: [1, 2, 4, 8, 16, 32]
+    transformer_layers: 2
+    transformer_heads: 4
+    dropout: 0.5
+    seq_len: 120                          # 120 x 1s = 2 min context; max_train_step=150
+    ensemble_plan:
+      - {arch: "tcn_transformer",  seed: 42}
+      - {arch: "tcn_transformer",  seed: 1042}
+      - {arch: "tcn_transformer",  seed: 2042}
+      - {arch: "pure_tcn_deep",    seed: 42}
+      - {arch: "pure_transformer", seed: 42}
+  model_b:
+    enabled: false
+    loo_accuracy_threshold: 0.54
+    min_markets: 300
+  training:
+    max_epochs: 300
+    batch_size: 512
+    learning_rate: 0.0003
+    weight_decay: 0.001
+    early_stopping_patience: 25
+    label_smoothing: 0.03
+    focal_gamma: 0.5
+    max_train_time_frac: 0.50            # train windows ending in first 150/300 steps
+
+# ── 1-hour BTC prediction system ──────────────────────────────────────────────
+# Parallel to existing 5m config — no changes to 5m settings.
+# Entry points:
+#   python -m NN_Poly_bot.hourly.preprocess_1h       # build parquet feature store
+#   python -m NN_Poly_bot.hourly.train_model_a        # train 5-member ensemble
+#   python -m NN_Poly_bot.hourly.backtester_1h        # backtest on 267 Poly 1h markets
+#   python -m NN_Poly_bot.hourly.walk_forward_1h      # 5-fold walk-forward validation
+#   python -m NN_Poly_bot.hourly.paper_trader_1h      # live paper trading
+hourly:
+  # ── Data ──────────────────────────────────────────────────────────────────
+  data_dir: "E:/btc_binance_1h_ticks/json_data"  # Binance 1h tick files
+  poly_data_root: "btc_1h_logs"                   # Polymarket 1h logs dir name
+  time_grid_seconds: 10                            # 10s per bin
+  n_steps: 360                                     # 360 bins x 10s = 1 hour
+  market_duration_ms: 3600000                      # 1 hour
+
+  # ── Model A ────────────────────────────────────────────────────────────────
+  model_a:
+    hidden_dim: 128
+    tcn_dilations: [1, 2, 4, 8]
+    transformer_layers: 2
+    transformer_heads: 4
+    dropout: 0.5
+    ensemble_size: 5
+    seq_len: 48              # 48 × 10s = 8 min of context per window
+
+  # ── Model B (deferred) ─────────────────────────────────────────────────────
+  model_b:
+    enabled: false           # enable after 500+ Poly 1h markets + LOO > 54%
+    min_markets: 500
+    loo_accuracy_threshold: 0.54
+
+  # ── Strategy ───────────────────────────────────────────────────────────────
+  strategy:
+    # "agreement": only trade when model and market agree on direction,
+    #              and market price is still in middle zone (hasn't fully priced it in)
+    # "contrarian": original — trade when model diverges from market price (edge-based)
+    mode: "agreement"
+    model_min_confidence: 0.05   # |pred - 0.5| must exceed this (5% floor — 10% caused 0 trades)
+    market_zone: [0.25, 0.75]    # widened from [0.30, 0.70] — more trading opportunities
+
+  # ── Training ───────────────────────────────────────────────────────────────
+  training:
+    max_epochs: 300
+    batch_size: 256
+    learning_rate: 0.0003
+    weight_decay: 0.001
+    early_stopping_patience: 25
+    label_smoothing: 0.03
+    focal_gamma: 0.5
+    max_train_time_frac: 0.50    # only first 50% of hour for training windows
+    embargo_hours: 300           # embargo between train and val splits
+    val_fraction: 0.11
+    test_fraction: 0.09

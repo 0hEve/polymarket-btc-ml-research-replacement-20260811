@@ -1,0 +1,18 @@
+{
+  "name": "polymarket-redeemer",
+  "module": "index.ts",
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  },
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@polymarket/builder-relayer-client": "^0.0.8",
+    "@polymarket/builder-signing-sdk": "^0.0.8",
+    "ethers": "^6.16.0",
+    "viem": "^2.31.4"
+  }
+}
